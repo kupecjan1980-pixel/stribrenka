@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stříbrenka</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="bg"></div>
+<div id="app">
+  <aside id="side" class="glass-panel">
+    <div id="brand">
+      <img src="stribrenka.svg" alt="">
+      <div><div id="brand-name">STŘÍBRENKA</div><div id="brand-ver"></div></div>
+    </div>
+    <nav id="nav"></nav>
+    <div id="side-foot">
+      <button class="btn small" id="btn-sys"></button>
+      <button class="btn small" id="btn-about"></button>
+    </div>
+  </aside>
+  <main id="main" class="glass-panel">
+    <div id="admin-bar" hidden></div>
+    <section id="view"></section>
+  </main>
+</div>
+<div id="modal" hidden><div id="modal-card" class="glass-window"><button class="btn round" id="modal-close">✕</button><div id="modal-body"></div></div></div>
+<div id="toast" hidden></div>
+<script src="dialects.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="s" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#c9d2dc"/>
+      <stop offset=".6" stop-color="#8e9aa8"/><stop offset="1" stop-color="#e6ebf0"/>
+    </linearGradient>
+    <linearGradient id="h" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".85"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- a silver coin with a broom's sweep: Stříbrenka (silver) after Měděnka (copper) -->
+  <circle cx="32" cy="32" r="29" fill="url(#s)" stroke="#5d6875" stroke-width="2"/>
+  <circle cx="32" cy="32" r="23" fill="none" stroke="#6f7b88" stroke-width="1.5" opacity=".7"/>
+  <path d="M38 12 L29 33" stroke="#4a5562" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M22 32 L36 34 L40 50 L16 47 Z" fill="#5a6673"/>
+  <path d="M21 39 L19 47 M26 39 L25 48 M31 40 L31 49 M36 40 L37 49" stroke="#c9d2dc" stroke-width="1.6" stroke-linecap="round"/>
+  <ellipse cx="25" cy="17" rx="13" ry="7" fill="url(#h)" transform="rotate(-25 25 17)"/>
+</svg>
