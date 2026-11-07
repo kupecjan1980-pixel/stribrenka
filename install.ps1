@@ -4,52 +4,98 @@
 #
 #   powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/kupecjan1980-pixel/stribrenka/main/install.ps1 | iex"
 
-$ErrorActionPreference = "Stop"
+# (Not "Stop": in Windows PowerShell 5.1 any line a program writes to stderr, like pip's warnings, would then end
+# the script. Errors that matter are checked and thrown by hand.)
+$ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $Repo = "kupecjan1980-pixel/stribrenka"
 $App = Join-Path $env:LOCALAPPDATA "Stribrenka"
 $Log = Join-Path $env:TEMP "stribrenka-install.log"
 $Name = "St" + [char]0x0159 + [char]0x00ED + "brenka"   # (Czech letters by code: the file stays plain ASCII)
-function Say($m) { "$(Get-Date -Format s)  $m" | Out-File -Append -Encoding utf8 $Log; Write-Host $m }
+$Needs = @("pywebview", "psutil", "send2trash")
 
-# --- Python 3 (a real one, not the Microsoft Store stub) ---
-function Find-Python {
-    $c = @()
-    foreach ($root in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles\Python*", "${env:ProgramFiles(x86)}\Python*")) {
-        $c += Get-ChildItem -Path $root -Filter python.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName
-    }
-    $py = Get-Command py -ErrorAction SilentlyContinue
-    if ($py) { try { $c += (& py -3 -c "import sys; print(sys.executable)" 2>$null) } catch {} }
-    $p = Get-Command python -ErrorAction SilentlyContinue
-    if ($p -and $p.Source -notlike "*WindowsApps*") { $c += $p.Source }
-    foreach ($x in $c | Where-Object { $_ } | Select-Object -Unique) {
-        try {
-            $v = & $x -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
-            if ($v -and [version]$v -ge [version]"3.9") { return $x }
-        } catch {}
-    }
-    return $null
+# Only one installer at a time (a second double-click while the first works quietly in the background: nothing)
+$mutex = New-Object Threading.Mutex($false, "Local\StribrenkaInstall")
+if (-not $mutex.WaitOne(0)) { exit }
+
+# What it's doing, shown by the clock (the installer has no window of its own)
+$tray = New-Object Windows.Forms.NotifyIcon
+$tray.Icon = [Drawing.SystemIcons]::Information
+$tray.Text = $Name
+$tray.Visible = $true
+function Say($m, [switch]$Balloon) {
+    "$(Get-Date -Format s)  $m" | Out-File -Append -Encoding utf8 $Log
+    Write-Host $m
+    $tray.Text = ("${Name}: $m").Substring(0, [Math]::Min(63, ("${Name}: $m").Length))
+    if ($Balloon) { $tray.ShowBalloonTip(4000, $Name, $m, "Info") }
+}
+function Fail($m) {
+    Say "CHYBA: $m"
+    $tray.Visible = $false
+    [Windows.Forms.MessageBox]::Show("$m`n`nPodrobnosti: $Log", "$Name - instalace", "OK", "Error") | Out-Null
+    exit 1
 }
 
-$Python = Find-Python
+# A program run quietly, its output into the log; its exit code back
+function Run($exe, [string[]]$argv) {
+    $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
+    $quoted = $argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+    $p = Start-Process -FilePath $exe -ArgumentList $quoted -Wait -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $o -RedirectStandardError $e
+    Get-Content $o, $e -ErrorAction SilentlyContinue | Out-File -Append -Encoding utf8 $Log
+    Remove-Item $o, $e -ErrorAction SilentlyContinue
+    return $p.ExitCode
+}
+
+# --- Python 3 (a real one, not the Microsoft Store stub) ---
+function Py-Version($x) {
+    $v = (& $x -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null | Select-Object -First 1)
+    if ($v -match '^\d+\.\d+$') { return [version]$v } else { return $null }
+}
+function Find-Pythons {
+    $c = @()
+    foreach ($root in @("$env:LOCALAPPDATA\Programs\Python", "$env:LOCALAPPDATA\Python", "$env:ProgramFiles\Python*")) {
+        $c += Get-ChildItem -Path $root -Filter python.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName
+    }
+    if (Get-Command py -ErrorAction SilentlyContinue) { $c += (& py -3 -c "import sys; print(sys.executable)" 2>$null) }
+    $p = Get-Command python -ErrorAction SilentlyContinue
+    if ($p -and $p.Source -notlike "*WindowsApps*") { $c += $p.Source }
+    # newest first, 3.10 and newer, each once
+    $c | Where-Object { $_ -and (Test-Path $_) -and (Test-Path (Join-Path (Split-Path $_) "pythonw.exe")) } |
+        Select-Object -Unique | ForEach-Object { [pscustomobject]@{ Path = $_; Ver = (Py-Version $_) } } |
+        Where-Object { $_.Ver -and $_.Ver -ge [version]"3.10" } | Sort-Object Ver -Descending | ForEach-Object Path
+}
+function Install-Python {
+    Say "Instaluji Python 3.13..." -Balloon
+    $exe = Join-Path $env:TEMP "python-3.13-setup.exe"
+    try { Invoke-WebRequest "https://www.python.org/ftp/python/3.13.12/python-3.13.12-amd64.exe" -OutFile $exe -UseBasicParsing -ErrorAction Stop }
+    catch { Fail "Python se nepodarilo stahnout: $($_.Exception.Message)" }
+    Run $exe @("/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_test=0", "Include_launcher=0", "Shortcuts=0") | Out-Null
+    Remove-Item $exe -ErrorAction SilentlyContinue
+    $p = Join-Path $env:LOCALAPPDATA "Programs\Python\Python313\python.exe"
+    if (Test-Path $p) { return $p }
+    Fail "Python se nepodarilo nainstalovat."
+}
+# The libraries into this Python; true when they import afterwards
+function Libs-Into($py) {
+    Say "Instaluji knihovny do $py..."
+    if ((Run $py @("-m", "pip", "--version")) -ne 0) { Run $py @("-m", "ensurepip", "--user") | Out-Null }
+    Run $py (@("-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--upgrade", "--user") + $Needs) | Out-Null
+    return (Run $py @("-c", "import webview, psutil, send2trash")) -eq 0
+}
+
+Say "Instaluji $Name, chvili to potrva..." -Balloon
+$Python = $null
+foreach ($py in @(Find-Pythons)) {
+    if (Libs-Into $py) { $Python = $py; break }
+    Say "Do $py knihovny nejdou, zkousim jiny Python."
+}
 if (-not $Python) {
-    Say "Instaluji Python..."
-    $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if ($winget) {
-        & winget install -e --id Python.Python.3.13 --scope user --silent --disable-interactivity `
-            --accept-package-agreements --accept-source-agreements *>> $Log
-        $Python = Find-Python
-    }
-    if (-not $Python) {
-        $exe = Join-Path $env:TEMP "python-setup.exe"
-        Invoke-WebRequest "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe" -OutFile $exe -UseBasicParsing
-        Start-Process $exe -Wait -ArgumentList "/quiet", "InstallAllUsers=0", "PrependPath=1", "Include_test=0", "Include_launcher=0"
-        Remove-Item $exe -ErrorAction SilentlyContinue
-        $Python = Find-Python
-    }
-    if (-not $Python) { throw "Python se nepodarilo nainstalovat (podrobnosti v $Log)." }
+    $py = Install-Python
+    if (Libs-Into $py) { $Python = $py } else { Fail "Knihovny (pywebview, psutil, send2trash) se nepodarilo nainstalovat." }
 }
 $Pythonw = Join-Path (Split-Path $Python) "pythonw.exe"
 Say "Python: $Python"
@@ -61,17 +107,10 @@ $has = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$wv", "HKLM:\S
 if (-not $has) {
     Say "Instaluji WebView2..."
     $exe = Join-Path $env:TEMP "webview2-setup.exe"
-    Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $exe -UseBasicParsing
-    Start-Process $exe -Wait -ArgumentList "/silent", "/install"
+    try { Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $exe -UseBasicParsing -ErrorAction Stop
+          Run $exe @("/silent", "/install") | Out-Null }
+    catch { Say "WebView2 se nepodarilo stahnout: $($_.Exception.Message)" }
     Remove-Item $exe -ErrorAction SilentlyContinue
-}
-
-# --- the Python packages ---
-Say "Instaluji knihovny..."
-& $Python -m pip install --quiet --disable-pip-version-check --upgrade --user pywebview psutil send2trash *>> $Log
-if ($LASTEXITCODE -ne 0) {
-    & $Python -m ensurepip --user *>> $Log
-    & $Python -m pip install --quiet --disable-pip-version-check --upgrade --user pywebview psutil send2trash *>> $Log
 }
 
 # --- the app: the newest release (the main branch if there's none yet) ---
@@ -84,11 +123,11 @@ try {
 if (-not $zipUrl) { $zipUrl = "https://github.com/$Repo/archive/refs/heads/main.zip" }
 $zip = Join-Path $env:TEMP "stribrenka.zip"
 $tmp = Join-Path $env:TEMP "stribrenka-new"
-Invoke-WebRequest $zipUrl -OutFile $zip -UseBasicParsing
+try { Invoke-WebRequest $zipUrl -OutFile $zip -UseBasicParsing -ErrorAction Stop } catch { Fail "Stazeni selhalo: $($_.Exception.Message)" }
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive $zip $tmp -Force
 $src = Get-ChildItem $tmp -Recurse -Filter stribrenka.py | Select-Object -First 1
-if (-not $src) { throw "V balicku chybi stribrenka.py." }
+if (-not $src) { Fail "V balicku chybi stribrenka.py." }
 Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*stribrenka*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force $App | Out-Null
@@ -120,5 +159,8 @@ Set-ItemProperty $un UninstallString "powershell -ExecutionPolicy Bypass -Window
 Set-ItemProperty $un NoModify 1 -Type DWord
 Set-ItemProperty $un NoRepair 1 -Type DWord
 
-Say "Hotovo: $Name $ver je nainstalovana. Spoustim..."
+Say "Hotovo: $Name $ver je nainstalovana. Spoustim..." -Balloon
 Start-Process $Pythonw -ArgumentList "`"$main`"" -WorkingDirectory $App
+Start-Sleep 4
+$tray.Visible = $false
+$tray.Dispose()
